@@ -1,1 +1,138 @@
+Rechaza al estudiante que no pertenezca a la delegación que lo inscribe.
+
+CREATE TRIGGER trg_nomina_deportista_bi
+BEFORE INSERT ON nomina_deportista
+FOR EACH ROW
+BEGIN
+    DECLARE v_deleg_estudiante INT;
+    DECLARE v_deleg_registro   INT;
+
+    SELECT id_delegacion INTO v_deleg_estudiante
+      FROM estudiante
+     WHERE id = NEW.id_deportista;
+
+    SELECT id_delegacion INTO v_deleg_registro
+      FROM registro_delegacion
+     WHERE id = NEW.id_registro_delegacion;
+
+    IF v_deleg_estudiante <> v_deleg_registro THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'El estudiante no pertenece a la delegacion que lo inscribe';
+    END IF;
+END$$
+
+Rechaza al jugador de otra delegación. Rechaza también al que supere max_jugadores de la disciplina (12 en baloncesto, 18 en fútbol 9, si cargas esos valores).
+
+
+CREATE TRIGGER trg_integrante_equipo_bi
+BEFORE INSERT ON integrante_equipo
+FOR EACH ROW
+BEGIN
+    DECLARE v_deleg_equipo  INT;
+    DECLARE v_deleg_jugador INT;
+    DECLARE v_max           SMALLINT;
+    DECLARE v_actuales      INT;
+
+    SELECT e.id_delegacion, d.max_jugadores
+      INTO v_deleg_equipo, v_max
+      FROM equipo e
+      JOIN disciplina_categoria dc ON dc.id = e.id_disciplina_categoria
+      JOIN disciplina d            ON d.id  = dc.id_disciplina
+     WHERE e.id = NEW.id_equipo;
+
+    SELECT r.id_delegacion INTO v_deleg_jugador
+      FROM nomina_deportista n
+      JOIN registro_delegacion r ON r.id = n.id_registro_delegacion
+     WHERE n.id = NEW.id_nomina_deportista;
+
+    IF v_deleg_equipo <> v_deleg_jugador THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'El jugador no pertenece a la delegacion del equipo';
+    END IF;
+
+    SELECT COUNT(*) INTO v_actuales
+      FROM integrante_equipo
+     WHERE id_equipo = NEW.id_equipo;
+
+    IF v_actuales >= v_max THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'El equipo ya tiene el maximo de jugadores de la disciplina';
+    END IF;
+END$$
+
+Exige que ambos equipos sean de la misma disciplina y categoría. Si el partido tiene grupo, exige que el grupo sea de esa disciplina y de esa competencia, y que ambos equipos estén en él.
+
+
+CREATE TRIGGER trg_partido_bi
+BEFORE INSERT ON partido
+FOR EACH ROW
+BEGIN
+    DECLARE v_dc_local      INT;
+    DECLARE v_dc_visitante  INT;
+    DECLARE v_dc_grupo      INT;
+    DECLARE v_comp_grupo    INT;
+    DECLARE v_equipos_grupo INT;
+
+    SELECT id_disciplina_categoria INTO v_dc_local
+      FROM equipo WHERE id = NEW.id_equipo_local;
+
+    SELECT id_disciplina_categoria INTO v_dc_visitante
+      FROM equipo WHERE id = NEW.id_equipo_visitante;
+
+    IF v_dc_local <> v_dc_visitante THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'Los dos equipos deben ser de la misma disciplina y categoria';
+    END IF;
+
+    IF NEW.id_grupo IS NOT NULL THEN
+        SELECT id_disciplina_categoria, id_competencia
+          INTO v_dc_grupo, v_comp_grupo
+          FROM grupo WHERE id = NEW.id_grupo;
+
+        IF v_dc_grupo <> v_dc_local THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'El grupo es de otra disciplina o categoria';
+        END IF;
+
+        IF v_comp_grupo <> NEW.id_competencia THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'El grupo pertenece a otra competencia';
+        END IF;
+
+        SELECT COUNT(*) INTO v_equipos_grupo
+          FROM equipo_grupo
+         WHERE id_grupo = NEW.id_grupo
+           AND id_equipo IN (NEW.id_equipo_local, NEW.id_equipo_visitante);
+
+        IF v_equipos_grupo <> 2 THEN
+            SIGNAL SQLSTATE '45000'
+                SET MESSAGE_TEXT = 'Los dos equipos deben pertenecer al grupo del partido';
+        END IF;
+    END IF;
+END$$
+
+Crea la sanción sola, según el reglamento de fútbol 9. La roja da 1 partido de suspensión y $2. Cada par de amarillas acumuladas da 1 partido y 2(1 por tarjeta).
+
+CREATE TRIGGER trg_tarjeta_ai
+AFTER INSERT ON tarjeta
+FOR EACH ROW
+BEGIN
+    DECLARE v_amarillas INT;
+
+    IF NEW.tipo = 'ROJA' THEN
+        INSERT INTO sancion (id_integrante_equipo, id_partido, motivo, partidos_suspension, monto_multa)
+        VALUES (NEW.id_integrante_equipo, NEW.id_partido, 'Tarjeta roja', 1, 2.00);
+    ELSEIF NEW.tipo = 'AMARILLA' THEN
+        SELECT COUNT(*) INTO v_amarillas
+          FROM tarjeta
+         WHERE id_integrante_equipo = NEW.id_integrante_equipo
+           AND tipo = 'AMARILLA';
+
+        IF MOD(v_amarillas, 2) = 0 THEN
+            INSERT INTO sancion (id_integrante_equipo, id_partido, motivo, partidos_suspension, monto_multa)
+            VALUES (NEW.id_integrante_equipo, NEW.id_partido,
+                    'Acumulacion de dos tarjetas amarillas', 1, 2.00);
+        END IF;
+    END IF;
+END$$
 
