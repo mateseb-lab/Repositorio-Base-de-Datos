@@ -1,0 +1,62 @@
+-- 1. VISTA FINANCIERA: Estado de cuenta por carrera (delegación). Muestra cuántos deportistas inscribió cada carrera, cuánto debe pagar por inscripciones ($2 c/u) y multas, cuánto ha pagado y su saldo pendiente.
+CREATE OR REPLACE VIEW vw_estado_financiero_delegacion AS
+SELECT 
+    c.nombre AS competencia,
+    COALESCE(f.siglas, 'SIN FACULTAD') AS facultad,
+    d.nombre AS carrera_delegacion,
+    COUNT(DISTINCT nd.id) AS total_deportistas_inscritos,
+    (COUNT(DISTINCT nd.id) * 2.00) AS total_por_inscripcion,
+    COALESCE(SUM(DISTINCT s.monto_multa), 0.00) AS total_multas,
+    ((COUNT(DISTINCT nd.id) * 2.00) + COALESCE(SUM(DISTINCT s.monto_multa), 0.00)) AS deuda_total,
+    COALESCE((
+        SELECT SUM(p.monto) 
+        FROM pago p 
+        WHERE p.id_registro_delegacion = rd.id
+    ), 0.00) AS total_pagado,
+    (((COUNT(DISTINCT nd.id) * 2.00) + COALESCE(SUM(DISTINCT s.monto_multa), 0.00)) - 
+     COALESCE((
+        SELECT SUM(p.monto) 
+        FROM pago p 
+        WHERE p.id_registro_delegacion = rd.id
+    ), 0.00)) AS saldo_pendiente
+FROM registro_delegacion rd
+JOIN competencia c ON rd.id_competencia = c.id
+JOIN delegacion d ON rd.id_delegacion = d.id
+LEFT JOIN facultad f ON d.id_facultad = f.id
+LEFT JOIN nomina_deportista nd ON nd.id_registro_delegacion = rd.id
+LEFT JOIN integrante_equipo ie ON ie.id_nomina_deportista = nd.id
+LEFT JOIN sancion s ON s.id_integrante_equipo = ie.id
+GROUP BY rd.id, c.nombre, f.siglas, d.nombre;
+
+-- 2. VISTA DE DISCIPLINA Y SANCIONES: Historial disciplinario de jugadores Consolida las tarjetas recibidas, el partido en el que ocurrieron, la carrera del jugador y las sanciones/multas asociadas.
+CREATE OR REPLACE VIEW vw_historial_disciplinario AS
+SELECT 
+    t.id AS id_tarjeta,
+    c.nombre AS competencia,
+    p.fecha_hora AS fecha_partido,
+    p.fase,
+    disc.nombre AS disciplina,
+    cat.nombre AS categoria,
+    d.nombre AS carrera,
+    e.nombre AS equipo,
+    ie.numero_camiseta,
+    CONCAT(est.nombres, ' ', est.apellidos) AS deportista,
+    est.cedula,
+    t.tipo AS tipo_tarjeta,
+    t.minuto,
+    s.motivo AS motivo_sancion,
+    COALESCE(s.partidos_suspension, 0) AS partidos_suspension,
+    COALESCE(s.monto_multa, 0.00) AS multa_usd
+FROM tarjeta t
+JOIN partido p ON t.id_partido = p.id
+JOIN competencia c ON p.id_competencia = c.id
+JOIN integrante_equipo ie ON t.id_integrante_equipo = ie.id
+JOIN equipo e ON ie.id_equipo = e.id
+JOIN delegacion d ON e.id_delegacion = d.id
+JOIN disciplina_categoria dc ON e.id_disciplina_categoria = dc.id
+JOIN disciplina disc ON dc.id_disciplina = disc.id
+JOIN categoria cat ON dc.id_categoria = cat.id
+JOIN nomina_deportista nd ON ie.id_nomina_deportista = nd.id
+JOIN estudiante est ON nd.id_deportista = est.id
+LEFT JOIN sancion s ON s.id_partido = p.id AND s.id_integrante_equipo = ie.id;
+
