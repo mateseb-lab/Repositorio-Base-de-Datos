@@ -1,4 +1,4 @@
-# 📚 Proyecto de Base de Datos
+# 📚 Repositorio de Base de Datos
 
 ## 🏛️ Información académica
 
